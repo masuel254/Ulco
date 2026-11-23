@@ -129,9 +129,9 @@ footer{max-width:760px;margin:6px auto 0;padding:0 14px;color:var(--mute);font-s
 </dialog>
 
 <script type="module">
-import { parseBulletin, listSemesters } from './parse.js?v=1.5.1';
+import { parseBulletin, listSemesters } from './parse.js?v=1.6.0';
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 const VAPID_PUBLIQUE = 'BAX2JtcRw3vXUI8jQuDVtKjqXcELJYl-NY0SaA8AxoQ-94jIrPLmC7NddW5KDhfV5qGogXOuz4ArQ_qiWsfQbhU';
 
 const $ = (id) => document.getElementById(id);
@@ -225,6 +225,11 @@ function trackNew(b, sem) {
   const keys = noteIndex(b, sem).list.map((e) => e.key);
   const now = Date.now();
   if (seen) { const old = new Set(seen); for (const k of keys) if (!old.has(k)) fresh[k] = now; }
+  // Date de relevé de chaque note (première fois vue sur le site). 0 = déjà présente avant le suivi.
+  const first = store.get('ulco.first', {});
+  const known = new Set(seen || []);
+  for (const k of keys) if (!(k in first)) first[k] = fresh[k] || (known.has(k) || !seen ? 0 : now);
+  store.set('ulco.first', first);
   for (const k of Object.keys(fresh)) if (now - fresh[k] > NEW_TTL) delete fresh[k];
   store.set('ulco.new2', fresh);
   store.set('ulco.seen2', [...new Set([...(seen || []), ...keys])]);
@@ -253,7 +258,14 @@ function render() {
   sel.innerHTML = state.semesters.map((s) => `<option value="${esc(s.id)}"${s.id === state.sem ? ' selected' : ''}>${esc(s.label)}</option>`).join('');
 
   const { list: evals, keyOf } = noteIndex(b, state.sem);
-  const byDate = [...evals].sort((a, z) => (z.date || '').localeCompare(a.date || ''));
+  // Ordre : date de relevé (la plus récente en tête), puis date de l'évaluation.
+  const first = store.get('ulco.first', {});
+  for (const e of evals) e.seenAt = first[e.key] || 0;
+  const byDate = [...evals].sort((a, z) => (z.seenAt - a.seenAt) || (z.date || '').localeCompare(a.date || ''));
+  const when = (e) => {
+    const r = e.seenAt ? new Date(e.seenAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : '';
+    return r && r !== fdate(e.date) ? `relevée le ${r} · éval. ${fdate(e.date)}` : fdate(e.date);
+  };
   const av = averages(b);
   let html = `<div class="hero"><div><span>Moyenne générale</span><b class="${cls(av.generale)}">${fmt(av.generale)}</b></div>
 </div>`;
@@ -261,7 +273,7 @@ function render() {
   const latest = byDate.slice(0, 5);
   if (latest.length) {
     html += '<section class="latest"><h2>Dernières notes</h2><ul>' + latest.map((e) => `<li class="${fresh[e.key] ? 'isnew' : ''}">
-      <span class="ln"><b>${esc(e.mod.nom)}</b>${badge(e.key)}<small>${fdate(e.date)} · ${esc(e.nom || e.mod.code)}${wt(e.coef)} · coef ${e.mod.coef ?? '?'}</small></span>
+      <span class="ln"><b>${esc(e.mod.nom)}</b>${badge(e.key)}<small>${when(e)} · ${esc(e.nom || e.mod.code)}${wt(e.coef)} · coef ${e.mod.coef ?? '?'}</small></span>
       <span class="lv ${cls(e.note)}">${fmt(e.note)}</span></li>`).join('') + '</ul></section>';
   }
   html += '<div class="tiles">';
@@ -295,8 +307,8 @@ function render() {
   } else {
     const list = byDate;
     html += list.length
-      ? '<ul class="flat">' + list.map((e) => `<li><span class="d">${fdate(e.date)}</span>
-          <span class="t">${esc(e.mod.nom)}${badge(e.key)}<small>${esc(e.mod.code)} · ${esc(e.nom || 'Évaluation')}${wt(e.coef)} · coef ${e.mod.coef ?? '?'}</small></span>
+      ? '<ul class="flat">' + list.map((e) => `<li><span class="d">${fdate(e.seenAt ? new Date(e.seenAt).toISOString().slice(0, 10) : e.date)}</span>
+          <span class="t">${esc(e.mod.nom)}${badge(e.key)}<small>${e.seenAt && when(e) !== fdate(e.date) ? 'éval. ' + fdate(e.date) + ' · ' : ''}${esc(e.mod.code)} · ${esc(e.nom || 'Évaluation')}${wt(e.coef)} · coef ${e.mod.coef ?? '?'}</small></span>
           <span class="avg ${cls(e.note)}">${fmt(e.note)}</span></li>`).join('') + '</ul>'
       : '<div class="msg"><p>Aucune note publiée pour ce semestre.</p></div>';
   }
