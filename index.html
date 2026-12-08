@@ -57,6 +57,20 @@ select{font:inherit;font-size:14px;padding:7px 9px;border-radius:9px;border:1px 
 .tue span{color:var(--mute)}
 .tue.on{border-color:var(--brand);box-shadow:0 0 0 1.5px var(--brand) inset}
 .allue{margin:0 0 10px;font-size:14px}
+.evo{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 10px 8px;margin-bottom:12px}
+.evo-modes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.evo-modes button{font:inherit;font-size:12.5px;border:1px solid var(--line);background:transparent;color:var(--mute);border-radius:999px;padding:4px 10px}
+.evo-modes button.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.evo-svg{width:100%;height:auto;display:block;touch-action:manipulation}
+.evo-svg .g{stroke:var(--line);stroke-width:1}
+.evo-svg .ax{fill:var(--mute);font-size:10px}
+.evo-svg .cur{stroke:var(--mute);stroke-width:1;stroke-dasharray:3 3}
+.evo-svg .dot{stroke:var(--card);stroke-width:1.5}
+.evo-read{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;margin-top:4px}
+.evo-read small{flex-basis:100%;color:var(--mute);font-size:11.5px}
+.evo-read span{display:flex;align-items:center;gap:5px}
+.evo-read i{display:inline-block;width:14px}
+.evo-read b{font-variant-numeric:tabular-nums}
 .tabs{display:flex;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:3px;margin-bottom:14px}
 .tabs button{flex:1;border:0;background:transparent;color:var(--mute);padding:8px;border-radius:9px;font-size:14.5px}
 .tabs button[aria-selected=true]{background:var(--brand);color:#fff}
@@ -134,9 +148,9 @@ footer{max-width:760px;margin:6px auto 0;padding:0 14px;color:var(--mute);font-s
 </dialog>
 
 <script type="module">
-import { parseBulletin, listSemesters } from './parse.js?v=1.7.0';
+import { parseBulletin, listSemesters } from './parse.js?v=1.8.0';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const VAPID_PUBLIQUE = 'BAX2JtcRw3vXUI8jQuDVtKjqXcELJYl-NY0SaA8AxoQ-94jIrPLmC7NddW5KDhfV5qGogXOuz4ArQ_qiWsfQbhU';
 
 const $ = (id) => document.getElementById(id);
@@ -241,6 +255,81 @@ function trackNew(b, sem) {
   store.set('ulco.seen2', [...new Set([...(seen || []), ...keys])]);
 }
 
+// ---- Évolution des moyennes : reconstituée à partir des dates d'évaluation ----
+// Pour chaque date, mêmes règles que le site : module = évaluations pondérées, UE = modules
+// pondérés par leur coefficient, générale = moyenne des UE (seulement quand toutes ont une note).
+const PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647', '#8a8a8a'];
+const DASHES = ['', '5 3', '2 3', '8 3 2 3', '1 2', '6 2 1 2', '3 3', '10 3', '4 2 1 2'];
+let evoMode = store.get('ulco.evo', 'gen');
+let evoSel = null;
+
+function evolution(b) {
+  const dates = [...new Set(b.ues.flatMap((u) => u.modules.flatMap((m) => m.evaluations.filter((e) => e.note !== null && e.date).map((e) => e.date))))].sort();
+  const wav = (p) => { let n = 0, d = 0; for (const [v, c] of p) if (v !== null && c) { n += v * c; d += c; } return d ? n / d : null; };
+  const modAt = (m, D) => wav(m.evaluations.filter((e) => e.note !== null && e.date && e.date <= D).map((e) => [e.note, e.coef ?? 1]));
+  const ues = b.ues.map((u) => ({
+    lab: (u.titre.match(/UE\s*[\d.]+/) || [u.titre.split(' - ')[0]])[0],
+    data: dates.map((D) => wav(u.modules.map((m) => [modAt(m, D), m.coef]))),
+    mods: u.modules.filter((m) => m.evaluations.some((e) => e.note !== null)).map((m) => ({ lab: m.code, nom: m.nom, data: dates.map((D) => modAt(m, D)) })),
+  }));
+  const gen = dates.map((_, i) => (ues.every((u) => u.data[i] !== null) ? ues.reduce((t, u) => t + u.data[i], 0) / ues.length : null));
+  return { dates, gen, ues };
+}
+
+function evoChart(b) {
+  const ev = evolution(b);
+  if (ev.dates.length < 2) return '';
+  const nU = ev.ues.length;
+  const modes = [['gen', 'Générale'], ['ue', 'UE'], ...ev.ues.map((u, i) => ['m' + i, 'Modules ' + u.lab])];
+  if (!modes.some(([k]) => k === evoMode)) evoMode = 'gen';
+  let series;
+  if (evoMode === 'gen') series = [{ lab: 'Générale', data: ev.gen, main: true }];
+  else if (evoMode === 'ue') series = [{ lab: 'Générale', data: ev.gen, main: true }, ...ev.ues.map((u) => ({ lab: u.lab, data: u.data }))];
+  else { const u = ev.ues[Number(evoMode.slice(1))]; series = [{ lab: u.lab, data: u.data, main: true }, ...u.mods.map((m) => ({ lab: m.lab, nom: m.nom, data: m.data }))]; }
+  series.forEach((s, i) => { s.color = PALETTE[i % PALETTE.length]; s.dash = s.main ? '' : DASHES[(i % (DASHES.length - 1)) + 1]; });
+
+  // Axes resserrés : bornes au plus près des valeurs affichées.
+  const vals = series.flatMap((s) => s.data.filter((v) => v !== null));
+  if (!vals.length) return '';
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const span = Math.max(hi - lo, 0.5);
+  const step = span <= 1.5 ? 0.25 : span <= 3 ? 0.5 : span <= 6 ? 1 : 2;
+  lo = Math.max(0, Math.floor((lo - span * 0.08) / step) * step);
+  hi = Math.min(20, Math.ceil((hi + span * 0.08) / step) * step);
+  if (hi - lo < step * 2) hi = lo + step * 2;
+  // On ne garde que les dates où au moins une courbe affichée a une valeur.
+  const idx = ev.dates.map((_, i) => i).filter((i) => series.some((s) => s.data[i] !== null));
+  const W = 340, H = 170, L = 30, R = 6, T = 6, B = 18;
+  const x = (k) => L + (idx.length > 1 ? (k / (idx.length - 1)) * (W - L - R) : (W - L - R) / 2);
+  const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const lbl = (d) => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }).replace('.', '');
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="evo-svg" role="img" aria-label="Évolution des moyennes">`;
+  for (let v = lo; v <= hi + 1e-9; v += step) {
+    svg += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="g"/><text x="${L - 4}" y="${y(v) + 3}" class="ax" text-anchor="end">${String(+v.toFixed(2)).replace('.', ',')}</text>`;
+  }
+  // Dates en abscisse : première et dernière toujours, les autres seulement si elles ne se chevauchent pas (44 px mini).
+  const shown = [0];
+  idx.forEach((_, k) => { if (k > 0 && k < idx.length - 1 && x(k) - x(shown[shown.length - 1]) >= 44 && x(idx.length - 1) - x(k) >= 44) shown.push(k); });
+  if (idx.length > 1) shown.push(idx.length - 1);
+  for (const k of shown) svg += `<text x="${x(k)}" y="${H - 4}" class="ax" text-anchor="${k === 0 ? 'start' : k === idx.length - 1 ? 'end' : 'middle'}">${lbl(ev.dates[idx[k]])}</text>`;
+  const sel = evoSel !== null && idx.includes(evoSel) ? idx.indexOf(evoSel) : null;
+  if (sel !== null) svg += `<line x1="${x(sel)}" x2="${x(sel)}" y1="${T}" y2="${H - B}" class="cur"/>`;
+  for (const s of [...series].reverse()) {
+    let d = '', pen = false;
+    idx.forEach((i, k) => { const v = s.data[i]; if (v === null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(k).toFixed(1) + ',' + y(v).toFixed(1); pen = true; });
+    svg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.main ? 2.5 : 1.5}" stroke-dasharray="${s.dash}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    idx.forEach((i, k) => { const v = s.data[i]; if (v !== null) svg += `<circle cx="${x(k)}" cy="${y(v)}" r="${s.main ? 3 : 2}" fill="${s.color}" class="dot"/>`; });
+  }
+  idx.forEach((i, k) => { const w = (W - L - R) / Math.max(idx.length - 1, 1); svg += `<rect x="${x(k) - w / 2}" y="0" width="${w}" height="${H}" fill="transparent" data-evo="${i}"/>`; });
+  svg += '</svg>';
+
+  const last = idx[idx.length - 1];
+  const at = sel !== null ? evoSel : last;
+  const read = series.filter((s) => s.data[at] !== null).map((s) => `<span><i style="border-top:2px ${s.dash ? 'dashed' : 'solid'} ${s.color}"></i>${esc(s.nom || s.lab)} <b>${fmt(s.data[at])}</b></span>`).join('');
+  return `<section class="evo"><div class="evo-modes">${modes.map(([k, t]) => `<button data-evomode="${k}" class="${k === evoMode ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>
+    ${svg}<div class="evo-read"><small>${sel !== null ? 'Au ' : 'Dernier point, '}${lbl(ev.dates[at])}${sel !== null ? '' : ' (touchez le graphique pour une autre date)'}</small>${read}</div></section>`;
+}
+
 function render() {
   const hook = store.get('ulco.hook', '');
   const c = $('content');
@@ -285,6 +374,7 @@ function render() {
   const av = averages(b);
   let html = `<div class="hero"><div><span>Moyenne générale</span><b class="${cls(av.generale)}">${fmt(av.generale)}</b></div>
 </div>`;
+  html += evoChart(b);
   // Les 5 dernières notes, mises en avant sous la moyenne générale.
   const latest = byDate.slice(0, 5);
   if (latest.length) {
@@ -374,6 +464,10 @@ $('content').addEventListener('click', (e) => {
   const t = e.target.closest('[data-v]');
   if (t) { view = t.dataset.v; store.set('ulco.view', view); render(); }
   // Tuile d'UE : n'afficher que cette UE, tous ses modules notés dépliés. Re-toucher ou "Toutes les UE" pour revenir.
+  const em = e.target.closest('[data-evomode]');
+  if (em) { evoMode = em.dataset.evomode; evoSel = null; store.set('ulco.evo', evoMode); render(); return; }
+  const ep = e.target.closest('[data-evo]');
+  if (ep) { const i = Number(ep.dataset.evo); evoSel = evoSel === i ? null : i; render(); return; }
   const u = e.target.closest('[data-ue]');
   if (u) {
     const i = u.dataset.ue === 'all' ? null : Number(u.dataset.ue);
